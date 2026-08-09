@@ -1,6 +1,14 @@
 import streamlit as st
 from datetime import datetime
 
+from app_utils import (
+    get_discount_pct_from_target_total,
+    get_line_total_from_row,
+    get_target_total_from_discount_pct,
+    get_unit_net_from_row,
+    resolve_summary_inputs,
+)
+
 try:
     from fpdf import FPDF
     fpdf_available = True
@@ -77,6 +85,34 @@ st.markdown(
     }
     .summary-discount {
         font-size: 1.5rem;
+    }
+    .summary-discount-input input {
+        font-size: 1.5rem;
+        font-weight: 650;
+        line-height: 1.1;
+        color: #2e7d32;
+        border: none;
+        background: transparent;
+        padding: 0;
+        text-align: right;
+    }
+    .summary-discount-input input:focus {
+        box-shadow: none;
+        outline: none;
+    }
+    .summary-discount-input input {
+        font-size: 1.5rem;
+        font-weight: 650;
+        line-height: 1.1;
+        color: #2e7d32;
+        border: none;
+        background: transparent;
+        padding: 0;
+        text-align: right;
+    }
+    .summary-discount-input input:focus {
+        box-shadow: none;
+        outline: none;
     }
     .summary-discount-low {
         color: #2e7d32;
@@ -179,6 +215,11 @@ def format_eur(amount: float) -> str:
     return formatted
 
 
+def format_amount(amount: float) -> str:
+    formatted = f"{amount:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return formatted
+
+
 def get_discount_color_class(total_discount_pct: float) -> str:
     if total_discount_pct <= 30.0:
         return "summary-discount-low"
@@ -237,11 +278,12 @@ def draw_pdf_table(pdf: FPDF, items: list[dict], page_width: float) -> None:
         item_text = truncate_text(get_display_name(row), 42)
         qty_text = str(row["qty"])
         mode_text = "Disc" if row["mode"] == "Discount %" else "Target"
+        currency_symbol = row.get("currency_symbol", "€")
         if row["mode"] == "Discount %":
             discount_text = f"{row['discount_pct']:.1f}%"
         else:
-            discount_text = f"€{row['target_net']:,.2f}"
-        total_text = f"€{row['unit_net'] * row['qty']:,.2f}"
+            discount_text = f"{currency_symbol}{format_amount(row['target_net'])}"
+        total_text = f"{currency_symbol}{format_amount(row['unit_net'] * row['qty'])}"
 
         row_height = 6
         y_start = pdf.get_y()
@@ -396,20 +438,68 @@ def build_offer_email(recipient_name: str, company_name: str, items: list[dict],
         return "\n".join(lines)
 
 products = {
-    "Remote Access": 202.80,
-    "Business": 442.80,
-    "Premium": 958.80,
-    "Corporate": 2002.80,
+    "Remote Access": 190.80,
+    "Business": 430.80,
+    "Premium": 814.80,
+    "Corporate": 1678.80,
 }
 
 addons = {
-    "Remote Access 3 Devices": 166.80,
-    "Channel Addon": 526.80,
-    "Corporate Addon Package": 634.80,
-    "MDS Mobile Device Support": 298.80,
-    "100 Managed Devices": 312.00,
-    "500 Devices": 1248.80,
-    "Remote Worker": 185.88,
+    "Remote Access 3 Devices": 226.80,
+    "Channel Addon": 622.80,
+    "Corporate Addon Package": 622.80,
+    "MDS Mobile Device Support": 310.80,
+    "100 Managed Devices": 300.00,
+    "500 Devices": 1200.00,
+    "Remote Worker": 190.80,
+}
+
+currency_symbols = {
+    "EUR": "€",
+    "GBP": "£",
+    "CHF": "CHF",
+}
+
+catalog_prices = {
+    "EUR": {
+        "Remote Access": 190.80,
+        "Business": 430.80,
+        "Premium": 814.80,
+        "Corporate": 1678.80,
+        "Remote Access 3 Devices": 226.80,
+        "Channel Addon": 622.80,
+        "Corporate Addon Package": 622.80,
+        "MDS Mobile Device Support": 310.80,
+        "100 Managed Devices": 300.00,
+        "500 Devices": 1200.00,
+        "Remote Worker": 190.80,
+    },
+    "GBP": {
+        "Remote Access": 190.80,
+        "Business": 430.80,
+        "Premium": 814.80,
+        "Corporate": 1678.80,
+        "Remote Access 3 Devices": 226.80,
+        "Channel Addon": 622.80,
+        "Corporate Addon Package": 622.80,
+        "MDS Mobile Device Support": 310.80,
+        "100 Managed Devices": 300.00,
+        "500 Devices": 1200.00,
+        "Remote Worker": 190.80,
+    },
+    "CHF": {
+        "Remote Access": 226.80,
+        "Business": 56.80,
+        "Premium": 1246.80,
+        "Corporate": 2398.80,
+        "Remote Access 3 Devices": 214.80,
+        "Channel Addon": 706.80,
+        "Corporate Addon Package": 850.80,
+        "MDS Mobile Device Support": 382.80,
+        "100 Managed Devices": 382.80,
+        "500 Devices": 1632.00,
+        "Remote Worker": 214.80,
+    },
 }
 
 st.title("Renewal Calculator")
@@ -424,15 +514,29 @@ elif "next_line_item_id" not in st.session_state:
 st.subheader("Add Item")
 init_usage_state()
 
+if "currency_code" not in st.session_state:
+    st.session_state.currency_code = "EUR"
+
+currency_choice = st.radio(
+    "Currency",
+    ["EUR", "GBP", "CHF"],
+    index=["EUR", "GBP", "CHF"].index(st.session_state.currency_code),
+    horizontal=True,
+    format_func=lambda code: f"{currency_symbols.get(code, code)} {code}",
+)
+st.session_state.currency_code = currency_choice
+selected_currency_symbol = currency_symbols.get(currency_choice, "€")
+selected_catalog = catalog_prices[currency_choice]
+
 with st.container(border=True):
     item_type = st.selectbox("Item type", ["License", "Add-on"], index=0, key="item_type")
     primary_license = st.session_state.last_license_selected if item_type == "Add-on" else None
 
     if item_type == "License":
-        item_catalog = products
+        item_catalog = {name: selected_catalog[name] for name in products}
         item_names = sort_items(list(item_catalog.keys()), item_type, None)
     else:
-        item_catalog = addons
+        item_catalog = {name: selected_catalog[name] for name in addons}
         item_names = sort_items(list(item_catalog.keys()), item_type, primary_license)
 
     selected_item = st.selectbox(
@@ -442,8 +546,6 @@ with st.container(border=True):
         index=0,
     )
 
-    new_mode_symbol = st.selectbox("Pricing mode", ["%", "€"], key="new_mode")
-    new_mode = "Discount %" if new_mode_symbol == "%" else "Target amount"
     st.caption("Choose a license or add-on. Set discount % or target amount later in the line item row.")
     add_clicked = st.button("Add line item", type="primary", use_container_width=True)
 
@@ -456,8 +558,10 @@ with st.container(border=True):
                     "type": item_type,
                     "name": selected_item,
                     "price": catalog_price,
+                    "currency_code": currency_choice,
+                    "currency_symbol": selected_currency_symbol,
                     "qty": 1,
-                    "mode": new_mode,
+                    "mode": "Discount %",
                     "discount_pct": 0.0,
                     "target_net": catalog_price,
                     "unit_net": catalog_price,
@@ -482,18 +586,21 @@ if st.session_state.line_items:
     list_col, summary_col = st.columns([3.95, 1.35], gap="small")
 
     with list_col:
-        row_col_widths = [2.15, 1.7, 0.9, 1.45, 1.85, 1.6, 0.45]
+        row_col_widths = [2.15, 1.7, 0.9, 1.55, 1.95, 1.7, 0.45]
         header_cols = st.columns(row_col_widths, gap="small")
         with header_cols[0]:
             st.markdown('<div class="line-item-header">Item</div>', unsafe_allow_html=True)
         with header_cols[1]:
-            st.markdown('<div class="line-item-header" style="text-align:right;">Price</div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<div class="line-item-header" style="text-align:right;">Price ({selected_currency_symbol})</div>',
+                unsafe_allow_html=True,
+            )
         with header_cols[2]:
             st.markdown('<div class="line-item-header" style="text-align:right;">Qty</div>', unsafe_allow_html=True)
         with header_cols[3]:
-            st.markdown('<div class="line-item-header">Discount Type</div>', unsafe_allow_html=True)
+            st.markdown('<div class="line-item-header" style="padding-bottom:0.18rem; padding-right:0.35rem; white-space:normal;">Discount Type</div>', unsafe_allow_html=True)
         with header_cols[4]:
-            st.markdown('<div class="line-item-header" style="text-align:right;">Discount Value</div>', unsafe_allow_html=True)
+            st.markdown('<div class="line-item-header" style="text-align:right; padding-bottom:0.18rem; padding-left:0.2rem; white-space:normal;">Discount Value</div>', unsafe_allow_html=True)
         with header_cols[5]:
             st.markdown('<div class="line-item-header" style="text-align:right;">Line Total</div>', unsafe_allow_html=True)
         with header_cols[6]:
@@ -507,8 +614,11 @@ if st.session_state.line_items:
                 st.markdown(f'<div class="line-item-name">{row["name"]}</div>', unsafe_allow_html=True)
             with cols[1]:
                 st.markdown("<div style='height: 0.14rem;'></div>", unsafe_allow_html=True)
+                row["price"] = selected_catalog[row["name"]]
+                row["currency_code"] = currency_choice
+                row["currency_symbol"] = selected_currency_symbol
                 row["price"] = st.number_input(
-                    "Price €",
+                    f"Price {selected_currency_symbol}",
                     min_value=0.0,
                     value=row.get("price", 0.0),
                     step=1.0,
@@ -554,7 +664,10 @@ if st.session_state.line_items:
                         min_value=0.0,
                         max_value=100.0,
                     )
-                    row["unit_net"] = row["price"] * (1 - row["discount_pct"] / 100)
+                    if row["qty"] > 0:
+                        row["unit_net"] = get_unit_net_from_row(row)
+                    else:
+                        row["unit_net"] = 0.0
                 else:
                     discount_value_text = st.text_input(
                         "Discount Value",
@@ -568,7 +681,7 @@ if st.session_state.line_items:
                         min_value=0.0,
                     )
                     if row["qty"] > 0:
-                        row["unit_net"] = row["target_net"] / row["qty"]
+                        row["unit_net"] = get_unit_net_from_row(row)
                     else:
                         row["unit_net"] = 0.0
                     row["discount_pct"] = 0.0 if row["unit_net"] >= row["price"] else (1 - row["unit_net"] / row["price"]) * 100
@@ -576,7 +689,7 @@ if st.session_state.line_items:
                 st.markdown("<div style='height: 0.14rem;'></div>", unsafe_allow_html=True)
                 line_total_placeholder = st.empty()
                 line_total_placeholder.markdown(
-                    f'<div class="line-total-cell"><div class="value">€{row["unit_net"] * row["qty"]:,.2f}</div></div>',
+                    f'<div class="line-total-cell"><div class="value">{selected_currency_symbol}{format_amount(row["unit_net"] * row["qty"])}</div></div>',
                     unsafe_allow_html=True,
                 )
             with cols[6]:
@@ -589,15 +702,8 @@ if st.session_state.line_items:
             line_total_placeholders.append((row, line_total_placeholder))
             st.markdown('</div>', unsafe_allow_html=True)
 
-        line_total_net = sum(row["unit_net"] * row["qty"] for row in st.session_state.line_items)
+        line_total_net = sum(get_line_total_from_row(row) for row in st.session_state.line_items)
         original_total = sum(row["price"] * row["qty"] for row in st.session_state.line_items)
-
-    target_total = parse_decimal_input(
-        st.session_state.get("target_total_text", f"{st.session_state.get('target_total', 0.0):.2f}"),
-        fallback=float(st.session_state.get("target_total", 0.0)),
-        min_value=0.0,
-    )
-    st.session_state.target_total = target_total
 
     footer_left, footer_right = st.columns([3.85, 1.35], gap="small")
     with footer_left:
@@ -608,22 +714,6 @@ if st.session_state.line_items:
             st.session_state.line_items = []
             st.rerun()
 
-    if target_total > 0 and line_total_net > 0:
-        scale = float(target_total) / float(line_total_net)
-        for row in st.session_state.line_items:
-            base_price = row["price"]
-            row["unit_net"] = round(row["unit_net"] * scale, 2)
-            row["discount_pct"] = 0.0 if row["unit_net"] >= base_price else (1 - row["unit_net"] / base_price) * 100
-            if row.get("mode") == "Target amount" and row["qty"] > 0:
-                row["target_net"] = round(row["unit_net"] * row["qty"], 2)
-
-        line_total_net = sum(row["unit_net"] * row["qty"] for row in st.session_state.line_items)
-        for row, line_total_placeholder in line_total_placeholders:
-            line_total_placeholder.markdown(
-                f'<div class="line-total-cell"><div class="value">€{row["unit_net"] * row["qty"]:,.2f}</div></div>',
-                unsafe_allow_html=True,
-            )
-
     vat_total = line_total_net * 1.19
     total_discount_pct = 0.0 if original_total == 0 else (1 - line_total_net / original_total) * 100
     discount_color_class = get_discount_color_class(total_discount_pct)
@@ -632,25 +722,97 @@ if st.session_state.line_items:
         st.markdown('<div class="sticky-summary">', unsafe_allow_html=True)
         with st.container(border=True):
             st.markdown('<div class="summary-label">Net total</div>', unsafe_allow_html=True)
-            st.markdown(f'<div class="summary-value summary-net" style="text-align:right;">€{line_total_net:,.2f}</div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<div class="summary-value summary-net" style="text-align:right;">{selected_currency_symbol}{format_amount(line_total_net)}</div>',
+                unsafe_allow_html=True,
+            )
             st.markdown('<div class="summary-label">Gross incl. 19% VAT</div>', unsafe_allow_html=True)
-            st.markdown(f'<div class="summary-value summary-gross" style="text-align:right;">€{vat_total:,.2f}</div>', unsafe_allow_html=True)
-            st.markdown('<div class="summary-label">Total decrease</div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<div class="summary-value summary-gross" style="text-align:right;">{selected_currency_symbol}{format_amount(vat_total)}</div>',
+                unsafe_allow_html=True,
+            )
+            if "summary_target_total_value" not in st.session_state:
+                st.session_state.summary_target_total_value = f"{line_total_net:.2f}"
+            if "summary_discount_pct_value" not in st.session_state:
+                st.session_state.summary_discount_pct_value = f"{total_discount_pct:.1f}"
+
+            st.markdown('<div class="summary-label">Target amount</div>', unsafe_allow_html=True)
+            target_total_text = st.text_input(
+                "Target amount",
+                value=st.session_state.summary_target_total_value,
+                key="summary_target_total_text",
+                label_visibility="collapsed",
+            )
+            target_total = parse_decimal_input(
+                target_total_text,
+                fallback=line_total_net,
+                min_value=0.0,
+            )
+            if target_total_text != st.session_state.summary_target_total_value:
+                st.session_state.summary_target_total_value = target_total_text
+                _, total_discount_pct = resolve_summary_inputs(
+                    original_total=original_total,
+                    target_total=target_total,
+                )
+                st.session_state.summary_discount_pct_value = f"{total_discount_pct:.1f}"
+
+            st.markdown('<div class="summary-label">Total decrease (%)</div>', unsafe_allow_html=True)
+            st.markdown('<div class="summary-discount-input">', unsafe_allow_html=True)
+            discount_pct_text = st.text_input(
+                "Total decrease (%)",
+                value=st.session_state.summary_discount_pct_value,
+                key="summary_discount_pct_text",
+                label_visibility="collapsed",
+            )
+            st.markdown('</div>', unsafe_allow_html=True)
+            total_discount_pct = parse_decimal_input(
+                discount_pct_text,
+                fallback=total_discount_pct,
+                min_value=0.0,
+                max_value=100.0,
+            )
+            if discount_pct_text != st.session_state.summary_discount_pct_value:
+                st.session_state.summary_discount_pct_value = discount_pct_text
+                target_total = get_target_total_from_discount_pct(original_total, total_discount_pct)
+                st.session_state.summary_target_total_value = f"{target_total:.2f}"
+
+            if original_total > 0:
+                if target_total_text != st.session_state.summary_target_total_value or discount_pct_text != st.session_state.summary_discount_pct_value:
+                    for row in st.session_state.line_items:
+                        if row["qty"] > 0:
+                            row["discount_pct"] = total_discount_pct
+                            row["unit_net"] = row["price"] * (1 - total_discount_pct / 100.0)
+                        else:
+                            row["unit_net"] = 0.0
+                        if row.get("mode") == "Target amount" and row["qty"] > 0:
+                            row["target_net"] = round(row["unit_net"] * row["qty"], 2)
+                    line_total_net = sum(get_line_total_from_row(row) for row in st.session_state.line_items)
+                    for row, line_total_placeholder in line_total_placeholders:
+                        line_total_placeholder.markdown(
+                            f'<div class="line-total-cell"><div class="value">{selected_currency_symbol}{format_amount(get_line_total_from_row(row))}</div></div>',
+                            unsafe_allow_html=True,
+                        )
+                else:
+                    for row in st.session_state.line_items:
+                        if row["qty"] > 0:
+                            row["unit_net"] = get_unit_net_from_row(row)
+                        else:
+                            row["unit_net"] = 0.0
+                        if row.get("mode") == "Target amount" and row["qty"] > 0:
+                            row["target_net"] = round(row["unit_net"] * row["qty"], 2)
+                    line_total_net = sum(get_line_total_from_row(row) for row in st.session_state.line_items)
+                    for row, line_total_placeholder in line_total_placeholders:
+                        line_total_placeholder.markdown(
+                            f'<div class="line-total-cell"><div class="value">{selected_currency_symbol}{format_amount(get_line_total_from_row(row))}</div></div>',
+                            unsafe_allow_html=True,
+                        )
+            vat_total = line_total_net * 1.19
+            total_discount_pct = 0.0 if original_total == 0 else (1 - line_total_net / original_total) * 100
+            discount_color_class = get_discount_color_class(total_discount_pct)
             st.markdown(
                 f'<div class="summary-value summary-discount {discount_color_class}" style="text-align:right;">{total_discount_pct:,.1f}%</div>',
                 unsafe_allow_html=True,
             )
-            target_total_text = st.text_input(
-                "Target total € (optional)",
-                value=f"{target_total:.2f}",
-                key="target_total_text",
-            )
-            target_total = parse_decimal_input(
-                target_total_text,
-                fallback=target_total,
-                min_value=0.0,
-            )
-            st.session_state.target_total = target_total
         st.markdown('</div>', unsafe_allow_html=True)
 else:
     st.info("Add a license or add-on line item with discount to start building the quote.")
